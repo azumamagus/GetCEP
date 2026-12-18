@@ -3,6 +3,14 @@
 Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.1] - 2026-12-18
+
+### Corrigido
+- README do pacote: removido HTML do título, que o nuget.org não renderiza.
+
+### Interno
+- CI e release agora compilam, testam (.NET 8) e empacotam em Linux; os testes em .NET Framework 4.8 rodam em um job Windows paralelo.
+
 ## [1.0.0] - 2026-12-18
 
 ### Adicionado
@@ -16,4 +24,5 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - Preset `CepClientOptions.ForMobile()` e pilha HTTP nativa no Android/iOS/Mac Catalyst/tvOS e no navegador.
 - Suporte a .NET Framework 4.0 a 4.8.1, .NET Standard 2.0 e .NET 8+ (trimming/AOT), sem dependências.
 
+[1.0.1]: https://github.com/azumamagus/GetCEP/releases/tag/v1.0.1
 [1.0.0]: https://github.com/azumamagus/GetCEP/releases/tag/v1.0.0

@@ -1,4 +1,4 @@
-# <img src="https://raw.githubusercontent.com/azumamagus/GetCEP/main/assets/icon.png" width="40" align="top" alt=""> GetCEP
+# GetCEP
 
 [![NuGet](https://img.shields.io/nuget/v/GetCEP.svg?logo=nuget)](https://www.nuget.org/packages/GetCEP/)
 [![Downloads](https://img.shields.io/nuget/dt/GetCEP.svg)](https://www.nuget.org/packages/GetCEP/)
