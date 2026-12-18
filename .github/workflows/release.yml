@@ -16,8 +16,27 @@ permissions:
   contents: write # criar a GitHub Release
 
 jobs:
-  publish:
+  test-netfx:
+    # .NET Framework só executa no Windows; o restante do pipeline roda em Linux (mais rápido).
     runs-on: windows-latest
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Test (net48)
+        run: dotnet test tests/GetCEP.Tests/GetCEP.Tests.csproj -c Release -f net48
+
+  publish:
+    needs: test-netfx
+    runs-on: ubuntu-latest
     environment: nuget
     permissions:
       contents: write
@@ -42,8 +61,8 @@ jobs:
           $version = "${{ github.ref_name }}".TrimStart('v')
           "value=$version" >> $env:GITHUB_OUTPUT
 
-      - name: Test
-        run: dotnet test tests/GetCEP.Tests/GetCEP.Tests.csproj -c Release
+      - name: Test (net8.0)
+        run: dotnet test tests/GetCEP.Tests/GetCEP.Tests.csproj -c Release -f net8.0
 
       - name: Pack
         run: dotnet pack src/GetCEP/GetCEP.csproj -c Release -o artifacts -p:Version=${{ steps.version.outputs.value }}
