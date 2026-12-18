@@ -11,7 +11,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - Estratégias `Sequential`, `Hedged` (padrão) e `Parallel`, com cancelamento das requisições perdedoras.
 - Roteamento adaptativo: hedge pela latência medida de cada provedor e rebaixamento de provedores lentos.
 - Deduplicação de consultas simultâneas ao mesmo CEP (single-flight).
-- Cache LRU em memória (`MemoryCepCache`), cache de "não encontrado" e interface `ICepCache` para caches externos.
+- Cache LRU em memória (`MemoryCepCache`), cache de "não encontrado" e interface assíncrona `ICepCache` para caches externos (Redis, SQLite etc.), com `CacheTimeout` e base `SyncCepCache` para caches síncronos.
 - Circuit breaker por provedor, com suporte a HTTP 429 e `Retry-After`.
 - Preset `CepClientOptions.ForMobile()` e pilha HTTP nativa no Android/iOS/Mac Catalyst/tvOS e no navegador.
 - Suporte a .NET Framework 4.0 a 4.8.1, .NET Standard 2.0 e .NET 8+ (trimming/AOT), sem dependências.

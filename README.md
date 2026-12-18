@@ -141,6 +141,7 @@ var client = new CepClient(new CepClientOptions
     TotalTimeout = TimeSpan.FromSeconds(15),    // da consulta inteira
     ContinueOnNotFound = true,                  // confirma "não encontrado" em outro provedor
     Cache = new MemoryCepCache(capacity: 5000, timeToLive: TimeSpan.FromDays(7)),
+    CacheTimeout = TimeSpan.FromSeconds(1),     // só para ICepCache assíncrono (Redis etc.)
     NotFoundCacheDuration = TimeSpan.FromMinutes(10), // TimeSpan.Zero desativa
     CircuitBreakerThreshold = 3,                // falhas seguidas para "abrir" um provedor
     CircuitBreakerDuration = TimeSpan.FromSeconds(30),
@@ -200,7 +201,7 @@ Recomendações:
 
 - Use **sempre `GetAsync`** na interface. O `Get` síncrono bloqueia a thread que chamou: na UI isso trava a tela (e pode gerar ANR no Android).
 - Passe um `CancellationToken` quando o usuário sair da tela ou continuar digitando.
-- Para funcionar **offline**, implemente `ICepCache` com armazenamento persistente (SQLite, `Preferences`) e atribua em `Cache`.
+- Para funcionar **offline**, implemente `ICepCache` (ou `SyncCepCache`) com armazenamento persistente (SQLite, `Preferences`) e atribua em `Cache`.
 - **Blazor WebAssembly**: use apenas `GetAsync`. O navegador não permite bloquear a thread (`Get` lança `PlatformNotSupportedException`) e os provedores precisam aceitar CORS (os quatro provedores padrão aceitam).
 
 ### Escolhendo/ordenando provedores
@@ -270,7 +271,37 @@ new CepClientOptions { Cache = null }; // desativa
 - Somente sucessos vão para `Cache`. CEPs inexistentes vão para um cache separado, controlado por `NotFoundCacheDuration`.
 - `GetFromProviderAsync` não lê do cache (serve para diagnóstico), mas grava os sucessos nele.
 
-Para Redis, SQLite, `IMemoryCache` etc., implemente `ICepCache` (`TryGet`/`Set`). Se o cache externo lançar exceção, a consulta segue normalmente pela rede. Como a interface é síncrona, prefira implementações rápidas ou locais (ex.: SQLite no celular, `IMemoryCache` no servidor).
+Para Redis, `IDistributedCache`, SQLite etc., implemente `ICepCache`, que é **assíncrona**:
+
+```csharp
+public sealed class RedisCepCache : ICepCache
+{
+    private readonly IDatabase _redis;
+    public RedisCepCache(IDatabase redis) => _redis = redis;
+
+    public async Task<Endereco?> GetAsync(string cep, CancellationToken ct)
+    {
+        var json = await _redis.StringGetAsync("cep:" + cep);
+        return json.HasValue ? JsonSerializer.Deserialize<Endereco>(json!) : null;
+    }
+
+    public Task SetAsync(string cep, Endereco endereco, CancellationToken ct) =>
+        _redis.StringSetAsync("cep:" + cep, JsonSerializer.Serialize(endereco), TimeSpan.FromDays(30));
+}
+```
+
+- Se a leitura falhar ou passar de `CacheTimeout` (padrão **1 s**), ela é cancelada e a consulta segue pela rede.
+- A gravação é disparada **sem aguardar** (não atrasa a resposta) e suas falhas são ignoradas.
+
+Para caches **síncronos** (memória, arquivo local), herde de `SyncCepCache` e implemente só `TryGet`/`Set`. O cliente chama esses métodos direto, sem alocar `Task`. É assim que o `MemoryCepCache` funciona.
+
+```csharp
+public sealed class MeuCache : SyncCepCache
+{
+    public override bool TryGet(string cep, out Endereco? endereco) { /* ... */ }
+    public override void Set(string cep, Endereco endereco) { /* ... */ }
+}
+```
 
 ### Injeção de dependência / HttpClient próprio (.NET Standard 2.0 e .NET 8+)
 
@@ -309,7 +340,8 @@ No .NET Framework, o TLS 1.2 é habilitado automaticamente (necessário para as 
 ```
 CepClient (fachada, thread-safe)
  ├─ CepUtil           → valida/normaliza sem Regex
- ├─ ICepCache         → MemoryCepCache (LRU + TTL) + cache negativo
+ ├─ ICepCache         → assíncrono (Redis/SQLite, com timeout) | SyncCepCache → MemoryCepCache (LRU + TTL)
+ ├─ CacheRead         → leitura de cache assíncrono com timeout e cancelamento
  ├─ SharedLookup      → single-flight: uma requisição por CEP em andamento
  ├─ LookupOperation   → motor único: Sequential / Hedged / Parallel + timeouts + cancelamento
  ├─ ProviderSlot      → circuit breaker lock-free + latência (EWMA) por provedor

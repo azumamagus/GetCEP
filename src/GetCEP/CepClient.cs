@@ -43,6 +43,9 @@ namespace GetCEP
         private readonly ProviderSlot[] _slots;
         private readonly string[] _names;
         private readonly ICepCache? _cache;
+        private readonly SyncCepCache? _syncCache;
+        private readonly TimeSpan _cacheTimeout;
+        private static readonly TimeSpan MaxTimer = TimeSpan.FromMilliseconds(int.MaxValue);
         private readonly MemoryCepCache? _notFoundCache;
         private readonly bool _adaptive;
         private readonly Dictionary<string, SharedLookup> _inFlight = new Dictionary<string, SharedLookup>(StringComparer.Ordinal);
@@ -66,6 +69,10 @@ namespace GetCEP
             if (options.Providers.Count == 0) throw new ArgumentException("Informe ao menos um provedor.", nameof(options));
             if (options.ProviderTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "ProviderTimeout deve ser positivo.");
             if (options.HedgeDelay < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "HedgeDelay não pode ser negativo.");
+            if (options.CacheTimeout <= TimeSpan.Zero && options.CacheTimeout != TransportHelpers.Infinite)
+                throw new ArgumentOutOfRangeException(nameof(options), "CacheTimeout deve ser positivo (ou Timeout.InfiniteTimeSpan).");
+            if (options.ProviderTimeout > MaxTimer || options.HedgeDelay > MaxTimer || options.TotalTimeout > MaxTimer || options.CacheTimeout > MaxTimer)
+                throw new ArgumentOutOfRangeException(nameof(options), $"Tempos limite não podem passar de {MaxTimer.TotalDays:0} dias.");
 
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _slots = new ProviderSlot[options.Providers.Count];
@@ -84,6 +91,8 @@ namespace GetCEP
             TotalTimeout = options.TotalTimeout;
             ContinueOnNotFound = options.ContinueOnNotFound;
             _cache = options.Cache;
+            _syncCache = _cache as SyncCepCache;
+            _cacheTimeout = options.CacheTimeout;
             _adaptive = options.AdaptiveRouting;
             if (options.NotFoundCacheDuration > TimeSpan.Zero)
                 _notFoundCache = new MemoryCepCache(256, options.NotFoundCacheDuration);
@@ -118,10 +127,23 @@ namespace GetCEP
             if (!CepUtil.TryNormalize(cep, out var normalized))
                 return TransportHelpers.FromResult(CepResult.Invalid(cep));
 
-            var cached = TryGetFromCache(normalized);
-            if (cached != null)
-                return TransportHelpers.FromResult(CepResult.FromCacheHit(normalized, cached));
+            if (_syncCache != null)
+            {
+                var cached = TryGetSync(_syncCache, normalized);
+                if (cached != null) return TransportHelpers.FromResult(CepResult.FromCacheHit(normalized, cached));
+            }
+            else if (_cache != null)
+            {
+                if (cancellationToken.IsCancellationRequested) return Canceled();
+                return CacheRead.Start(this, _cache, normalized, _cacheTimeout, cancellationToken);
+            }
 
+            return LookupNetwork(normalized, cancellationToken);
+        }
+
+        /// <summary>Consulta após o cache de endereços: cache negativo e, então, rede (com single-flight).</summary>
+        internal Task<CepResult> LookupNetwork(string normalized, CancellationToken cancellationToken)
+        {
             if (_notFoundCache != null && _notFoundCache.TryGet(normalized, out _))
                 return TransportHelpers.FromResult(CepResult.NotFoundFromCache(normalized));
 
@@ -170,16 +192,15 @@ namespace GetCEP
             Transport.Dispose();
         }
 
-        private Endereco? TryGetFromCache(string cep)
+        private static Endereco? TryGetSync(SyncCepCache cache, string cep)
         {
-            if (_cache == null) return null;
             try
             {
-                return _cache.TryGet(cep, out var cached) && cached != null ? cached.Clone() : null;
+                return cache.TryGet(cep, out var cached) && cached != null ? cached.Clone() : null;
             }
             catch
             {
-                return null; // cache externo indisponível: segue para a rede
+                return null; // cache indisponível: segue para a rede
             }
         }
 
@@ -188,13 +209,38 @@ namespace GetCEP
             if (_cache == null) return;
             try
             {
-                _cache.Set(cep, endereco.Clone());
+                if (_syncCache != null)
+                {
+                    _syncCache.Set(cep, endereco.Clone());
+                    return;
+                }
+
+                // Sem aguardar e fora desta thread: gravar no cache (mesmo um SetAsync que bloqueia) não atrasa a resposta.
+                var cache = _cache;
+                var copy = endereco.Clone();
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        var write = cache.SetAsync(cep, copy, CancellationToken.None);
+                        if (write == null) return;
+                        if (write.IsCompleted) _ = write.Exception;
+                        else write.ContinueWith(ObserveFault, CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    }
+                    catch
+                    {
+                        // Falha de cache externo não deve derrubar a consulta.
+                    }
+                });
             }
             catch
             {
-                // Falha de cache externo não deve derrubar a consulta.
+                // Falha de cache não deve derrubar a consulta.
             }
         }
+
+        private static readonly Action<Task> ObserveFault = t => _ = t.Exception;
 
         internal void StoreNotFound(CepResult result)
         {

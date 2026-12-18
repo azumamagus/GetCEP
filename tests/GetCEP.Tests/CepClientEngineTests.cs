@@ -267,11 +267,15 @@ namespace GetCEP.Tests
             Assert.Equal(adaptive ? "BrasilAPI" : "ViaCEP", result.Provider);
         }
 
-        [Fact]
-        public async Task BrokenExternalCache_DoesNotBreakLookup()
+        [Theory]
+        [InlineData("sync")]
+        [InlineData("async-faulted")]
+        [InlineData("async-throws")]
+        public async Task BrokenCache_DoesNotBreakLookup(string mode)
         {
             var transport = new FakeTransport().Respond(Hosts.ViaCep, 200, Bodies.ViaCepSe);
-            var client = Create(transport, o => o.Cache = new ThrowingCache());
+            ICepCache cache = mode == "sync" ? new ThrowingSyncCache() : new FakeAsyncCache { Mode = mode };
+            var client = Create(transport, o => o.Cache = cache);
 
             var result = await client.GetAsync("01001000");
 
@@ -279,10 +283,127 @@ namespace GetCEP.Tests
             Assert.Equal("ViaCEP", result.Provider);
         }
 
-        private sealed class ThrowingCache : ICepCache
+        [Fact]
+        public async Task AsyncCache_HitSkipsNetwork_AndMissIsWrittenBack()
         {
-            public bool TryGet(string cep, out Endereco? endereco) => throw new InvalidOperationException("redis down");
-            public void Set(string cep, Endereco endereco) => throw new InvalidOperationException("redis down");
+            var transport = new FakeTransport().Respond(Hosts.ViaCep, 200, Bodies.ViaCepSe);
+            var cache = new FakeAsyncCache { DelayMs = 20 };
+            var client = Create(transport, o => o.Cache = cache);
+
+            var miss = await client.GetAsync("01001000");
+            Assert.False(miss.FromCache);
+            await WaitUntil(() => cache.Store.ContainsKey("01001000"));
+
+            var hit = await client.GetAsync("01001-000");
+            Assert.True(hit.FromCache);
+            Assert.Equal("Praça da Sé", hit.Data!.Logradouro);
+            Assert.NotSame(cache.Store["01001000"], hit.Data);
+            Assert.Single(transport.Calls);
+        }
+
+        [Fact]
+        public void AsyncCache_BlockingRead_StillHonorsTimeout_InSyncGet()
+        {
+            var transport = new FakeTransport().Respond(Hosts.ViaCep, 200, Bodies.ViaCepSe);
+            var cache = new FakeAsyncCache { Mode = "blocking", DelayMs = 5000 };
+            var client = Create(transport, o =>
+            {
+                o.Cache = cache;
+                o.CacheTimeout = TimeSpan.FromMilliseconds(100);
+            });
+
+            var sw = Stopwatch.StartNew();
+            var result = client.Get("01001000");
+            sw.Stop();
+
+            Assert.Equal(CepStatus.Success, result.Status);
+            Assert.True(sw.ElapsedMilliseconds < 3000, $"Levou {sw.ElapsedMilliseconds} ms.");
+        }
+
+        [Fact]
+        public async Task AsyncCache_SlowRead_TimesOutAndGoesToNetwork()
+        {
+            var transport = new FakeTransport().Respond(Hosts.ViaCep, 200, Bodies.ViaCepSe);
+            var cache = new FakeAsyncCache { DelayMs = 10000 };
+            var client = Create(transport, o =>
+            {
+                o.Cache = cache;
+                o.CacheTimeout = TimeSpan.FromMilliseconds(100);
+            });
+
+            var sw = Stopwatch.StartNew();
+            var result = await client.GetAsync("01001000");
+            sw.Stop();
+
+            Assert.True(result.Success);
+            Assert.False(result.FromCache);
+            Assert.True(sw.ElapsedMilliseconds < 3000, $"Demorou {sw.ElapsedMilliseconds} ms");
+            await WaitUntil(() => cache.ReadsCanceled == 1);
+        }
+
+        [Fact]
+        public async Task AsyncCache_UserCancelsDuringRead_ProducesCanceledTask()
+        {
+            var transport = new FakeTransport().Respond(Hosts.ViaCep, 200, Bodies.ViaCepSe);
+            var client = Create(transport, o => o.Cache = new FakeAsyncCache { DelayMs = 10000 });
+
+            using (var cts = new CancellationTokenSource(100))
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAsync("01001000", cts.Token));
+
+            Assert.Empty(transport.Calls);
+        }
+
+        private sealed class ThrowingSyncCache : SyncCepCache
+        {
+            public override bool TryGet(string cep, out Endereco? endereco) => throw new InvalidOperationException("disco cheio");
+            public override void Set(string cep, Endereco endereco) => throw new InvalidOperationException("disco cheio");
+        }
+
+        /// <summary>Simula um cache remoto (Redis etc.) com atraso, falhas e respeito ao cancelamento.</summary>
+        private sealed class FakeAsyncCache : ICepCache
+        {
+            private int _readsCanceled;
+
+            public System.Collections.Concurrent.ConcurrentDictionary<string, Endereco> Store { get; } =
+                new System.Collections.Concurrent.ConcurrentDictionary<string, Endereco>();
+
+            public int DelayMs { get; set; }
+            public string Mode { get; set; } = "ok";
+            public int ReadsCanceled => _readsCanceled;
+
+            public Task<Endereco?> GetAsync(string cep, CancellationToken cancellationToken)
+            {
+                if (Mode == "blocking")
+                {
+                    Thread.Sleep(DelayMs); // cache mal implementado: bloqueia antes de devolver a Task
+                    return Task.FromResult<Endereco?>(null);
+                }
+                return GetCoreAsync(cep, cancellationToken);
+            }
+
+            private async Task<Endereco?> GetCoreAsync(string cep, CancellationToken cancellationToken)
+            {
+                if (Mode == "async-throws") throw new InvalidOperationException("redis down");
+                await Task.Yield();
+                if (Mode == "async-faulted") throw new InvalidOperationException("redis down");
+                try
+                {
+                    if (DelayMs > 0) await Task.Delay(DelayMs, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    Interlocked.Increment(ref _readsCanceled);
+                    throw;
+                }
+                return Store.TryGetValue(cep, out var e) ? e : null;
+            }
+
+            public async Task SetAsync(string cep, Endereco endereco, CancellationToken cancellationToken)
+            {
+                if (Mode != "ok") throw new InvalidOperationException("redis down");
+                await Task.Delay(5, cancellationToken).ConfigureAwait(false);
+                Store[cep] = endereco;
+            }
         }
 
         [Fact]

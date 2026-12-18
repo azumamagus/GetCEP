@@ -74,6 +74,12 @@ namespace GetCEP
         public ICepCache? Cache { get; set; } = new MemoryCepCache();
 
         /// <summary>
+        /// Tempo máximo de espera pela leitura de um cache assíncrono (<see cref="ICepCache.GetAsync"/>). Se passar disso,
+        /// a leitura é cancelada e a consulta segue pela rede. Não se aplica a <see cref="SyncCepCache"/>. Padrão: 1 s.
+        /// </summary>
+        public TimeSpan CacheTimeout { get; set; } = TimeSpan.FromSeconds(1);
+
+        /// <summary>
         /// Por quanto tempo lembrar que um CEP não existe (todos os provedores consultados responderam "não encontrado"),
         /// evitando novas idas à rede quando o usuário repete o mesmo CEP. Padrão: 10 min. Use <see cref="TimeSpan.Zero"/> para desativar.
         /// </summary>
