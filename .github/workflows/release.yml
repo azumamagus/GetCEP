@@ -56,7 +56,14 @@ jobs:
 
       - name: NuGet push
         shell: pwsh
-        run: dotnet nuget push "artifacts/*.nupkg" --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: |
+          $packages = Get-ChildItem artifacts -Filter *.nupkg -File
+          if (-not $packages) { throw "Nenhum .nupkg encontrado em artifacts." }
+          foreach ($package in $packages) {
+            # O .snupkg ao lado é enviado automaticamente.
+            dotnet nuget push $package.FullName --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: GitHub Release
         env:
