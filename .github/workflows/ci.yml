@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Windows: os testes também rodam em .NET Framework 4.8 e a amostra em net40.
+    runs-on: windows-latest
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Restore
+        run: dotnet restore GetCEP.sln
+
+      - name: Build
+        run: dotnet build GetCEP.sln -c Release --no-restore
+
+      - name: Test (net8.0 + net48)
+        run: dotnet test tests/GetCEP.Tests/GetCEP.Tests.csproj -c Release --no-build --logger "trx;LogFileName=results.trx"
+
+      - name: Pack
+        run: dotnet pack src/GetCEP/GetCEP.csproj -c Release --no-build -o artifacts
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: getcep-${{ github.run_number }}
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+            tests/**/TestResults/*.trx

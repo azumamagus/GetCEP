@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      net40          -> .NET Framework 4.0
+      net45          -> .NET Framework 4.5 até 4.8.1 (async/await nativo)
+      netstandard2.0 -> Mono, Xamarin, Unity, .NET Core 2.x/3.x, .NET 5-7
+      net8.0         -> .NET 8, 9, 10+ (SocketsHttpHandler com pool de conexões)
+    -->
+    <TargetFrameworks>net40;net45;netstandard2.0;net8.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>GetCEP</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+
+    <!-- Package Information -->
+    <PackageId>GetCEP</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Bruno da Cunha Felipe</Authors>
+    <Company>FeTx</Company>
+    <Description>Consulta de CEP com fallback automático entre APIs públicas brasileiras (ViaCEP, BrasilAPI, AwesomeAPI, OpenCEP, RepublicaVirtual, CEP Aberto). Retorno padronizado, requisições "hedged" adaptativas, deduplicação de consultas, cache e circuit breaker. Pronta para apps móveis (MAUI) e redes 3G. Sem dependências. Suporta .NET Framework 4.0 a 4.8.1, .NET Standard 2.0 e .NET 8+.</Description>
+    <Copyright>Copyright © Bruno da Cunha Felipe</Copyright>
+    <PackageTags>CEP;Brasil;ViaCEP;BrasilAPI;AwesomeAPI;OpenCEP;CepAberto;Endereco;Correios;Consulta;MAUI</PackageTags>
+    <RepositoryUrl>https://github.com/azumamagus/GetCEP</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/azumamagus/GetCEP</PackageProjectUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReleaseNotes>https://github.com/azumamagus/GetCEP/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GetCEP.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\assets\icon.png" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+</Project>
